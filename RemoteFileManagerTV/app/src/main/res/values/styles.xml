@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+      v1.2.0：兼容 Android 4.4.2（API 19）。
+      Theme.Material 是 API 21 才引入的，在 4.4 上引用会直接崩（Resources$NotFoundException）。
+      所以这里用 Holo（API 11 起就有）作基底，只保留 4.4 认得的属性；
+      API 21+ 的颜色 / 状态栏等属性全部挪到 values-v21/styles.xml 里覆盖。
+      界面本来就是自己画的深色布局（bg / panel / item_bg），不依赖 Material 的观感。
+    -->
+    <style name="TvTheme" parent="@android:style/Theme.Holo.NoActionBar">
+        <item name="android:windowBackground">@color/bg</item>
+    </style>
+
+    <style name="TvTheme.Player" parent="TvTheme">
+        <item name="android:windowFullscreen">true</item>
+        <item name="android:windowBackground">@android:color/black</item>
+    </style>
+</resources>

@@ -1,0 +1,4 @@
+-keep class jcifs.** { *; }
+-keep class org.bouncycastle.** { *; }
+-dontwarn jcifs.**
+-dontwarn org.slf4j.**

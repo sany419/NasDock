@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+      v1.2.0：API 21+ 才有的主题属性与主题基底。
+      values/styles.xml 里给的是 API 19 可用的 Holo 版本；这里在 21+ 上用回 Material 并补上配色，
+      这样老机不崩、新机仍然保持原来的深色配色观感。
+    -->
+    <style name="TvTheme" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/bg</item>
+        <item name="android:colorAccent">@color/accent</item>
+        <item name="android:colorPrimary">@color/bg</item>
+        <item name="android:colorPrimaryDark">@color/bg</item>
+        <item name="android:statusBarColor">@color/bg</item>
+        <item name="android:navigationBarColor">@color/bg</item>
+    </style>
+
+    <style name="TvTheme.Player" parent="TvTheme">
+        <item name="android:windowFullscreen">true</item>
+        <item name="android:windowBackground">@android:color/black</item>
+    </style>
+</resources>

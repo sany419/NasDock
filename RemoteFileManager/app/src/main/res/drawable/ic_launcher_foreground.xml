@@ -1,0 +1,26 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- NasDock 图标前景：白色船锚（码头停靠）+ 青色波浪 -->
+
+    <!-- 锚环 -->
+    <path android:fillColor="#00000000" android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="5" android:pathData="M54,26 m-7,0 a7,7 0 1,0 14,0 a7,7 0 1,0 -14,0" />
+    <!-- 锚杆 + 横杆 -->
+    <path android:fillColor="#00000000" android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="6" android:strokeLineCap="round"
+        android:pathData="M54,33 L54,72 M40,44 L68,44" />
+    <!-- 锚爪弧 -->
+    <path android:fillColor="#00000000" android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="6" android:strokeLineCap="round"
+        android:pathData="M32,58 C34,70 43,76 54,76 C65,76 74,70 76,58" />
+    <!-- 锚尖 -->
+    <path android:fillColor="#FFFFFFFF"
+        android:pathData="M32,50 L27,62 L39,61 Z" />
+    <path android:fillColor="#FFFFFFFF"
+        android:pathData="M76,50 L81,62 L69,61 Z" />
+    <!-- 波浪 -->
+    <path android:fillColor="#00000000" android:strokeColor="#FF5EEAD4"
+        android:strokeWidth="4.5" android:strokeLineCap="round"
+        android:pathData="M26,86 q7,-6 14,0 q7,6 14,0 q7,-6 14,0 q7,6 14,0" />
+</vector>
