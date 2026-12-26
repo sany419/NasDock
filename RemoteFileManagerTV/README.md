@@ -1,7 +1,7 @@
-# 远程文件管理TV
+# NasDock TV
 
-电视 / 电视盒子版，**只走局域网、NAS 地址固定 192.168.1.100**，全遥控器操作。
-和手机版（`../RemoteFileManager`）是同一套 NAS 访问层，界面用原生 View 重写，兼容到 Android 5.0。
+电视 / 电视盒子版，全遥控器操作。NAS 地址、账号、密码首次使用时在设置里填写（菜单键 → 设置），不预置任何个人信息。
+和手机版（`../RemoteFileManager`）是同一套 NAS 访问层，界面用原生 View 重写，兼容到 Android 4.4（API 19）。
 
 ## 为什么不用手机版那套 Compose
 
@@ -13,9 +13,9 @@
 
 | 项 | 值 |
 | --- | --- |
-| minSdk | 21（Android 5.0） |
+| minSdk | 19（Android 4.4） |
 | targetSdk | 30（避开老盒子的分区存储 / 包可见性限制） |
-| 实测设备 | 小米电视，Android 5.1.1，1280x720 |
+| 实测设备 | 小米电视（Android 5.1.1）、RK3528 盒子（Android 14，32 位） |
 
 ## 遥控器按键
 
@@ -24,7 +24,7 @@
 | ↑ ↓ | 上下移动焦点 |
 | OK | 进目录 / 播放 / 重试 |
 | ←（返回） | 上一级目录；根目录下退出 |
-| 菜单键 | 设置（WebDAV / WebDAV加密 / SMB、改端口、回根目录） |
+| 菜单键 | 设置（NAS 地址 / 账号 / 密码、WebDAV / WebDAV加密 / SMB、改端口、回根目录） |
 | 数字 0 | 刷新 |
 | 播放中 ← → | 快退 / 快进 10 秒 |
 | 播放中 OK | 播放 / 暂停 |
@@ -36,7 +36,7 @@
 app/src/main/java/com/nas/remotefiles/model/Models.kt    连接 / 条目模型（与手机版共用源码，直接复制）
 app/src/main/java/com/nas/remotefiles/net/*.kt            SMB(jcifs-ng) + WebDAV(OkHttp) + 随机读取
 app/src/main/java/com/nas/remotefilestv/
-├── Prefs.kt              固定 NAS 配置（host 写死 192.168.1.100）+ 协议/端口/上次目录
+├── Prefs.kt              NAS 配置（地址/账号用户填写、密码加密存储）+ 协议/端口/上次目录
 ├── Fmt.kt                文件类型 / 大小 / 时间 / 错误文案
 ├── Installer.kt          下载目录、安装包版本校验、拉起系统安装器
 ├── FileAdapter.kt        RecyclerView 适配器（焦点即选中）
@@ -49,7 +49,7 @@ app/src/main/java/com/nas/remotefilestv/
 ## 下载与安装 APK
 
 点 APK 会弹「安装应用包」：`下载并安装` / `只下载` / `取消`（默认焦点在「下载并安装」）。
-下载落到 `/sdcard/Download/远程文件管理/`，带进度条和「已下载 / 总大小」，
+下载落到 `/sdcard/Download/` 下的应用目录，带进度条和「已下载 / 总大小」，
 下完校验字节数与列表里的大小一致才继续。
 
 安装这一步在电视上最容易翻车，两个坑都踩过了：
@@ -80,20 +80,22 @@ app/src/main/java/com/nas/remotefilestv/
 ## 构建
 
 ```bash
-export JAVA_HOME=<工作区>/.toolchain/jdk
+export JAVA_HOME=<JDK 17+ 路径>
 ./gradlew assembleDebug
 # 产物 app/build/outputs/apk/debug/app-debug.apk
 ```
 
-## 发布约定
+## 下载
 
-v1.1.9 起对齐 NAS 影视项目发布规范：`app/nas/远程文件管理/电视版/vX.Y/远程文件管理-电视版-vX.Y.apk`，
-`电视版/latest/远程文件管理-电视版.apk` 为固定名最新构建，`versions.json` 为机器可读索引。
-历史版本已从旧目录 `远程文件管理-电视版/` 归档过来，旧目录已清理删除（内容全部迁入 `电视版/`）。
+到仓库 [Releases](https://github.com/sany419/NasDock/releases) 下载 `NasDock-TV-vX.Y.apk`。
 
 ## 版本记录
 
-- **v1.1.9**：修复「按 OK 要两次以上才能进目录」。v1.1.2 起为防误触把文件夹改成双击（要求同目录两次 OK 间隔 < 700ms），但和 300ms 的 keycode 去重窗口冲突：连按过快两下都被去重吞掉、按太慢又超 700ms，导致经常要按三次才偶尔进得去。现改回**单击一次 OK 即进目录**，300ms 去重只保留用于吞掉电视 ROM 一次物理 OK 派发的第二个 keycode（DPAD_CENTER+ENTER），不会重复触发 load。发布目录同步对齐 NAS 影视项目发布规范（`远程文件管理/电视版/v1.1.9/` + `latest/`），旧 `远程文件管理-电视版/` 目录已清理删除。播放 / 看图 / 装 APK / 下载 / 设置逻辑不变。
+- **v1.3.2**：新增检查更新。菜单键 → 检查更新，通过当前连接（WebDAV/SMB）扫描更新目录（默认 NAS 根下 `/NasDock`，与手机版一致，可在菜单里修改），发现更高版本的 `NasDock-TV-vX.Y.Z.apk` 时提示下载并安装；已是最新、目录不存在、未设置连接时给出明确提示。播放器遥控器左右键改为一次快退/快进 30 秒（带进度提示），无倍速播放。
+- **v1.3.1**：文件排列可切换（大图标网格 / 小图标网格 / 列表），遥控器数字键 1 循环切换，偏好持久化。
+- **v1.3.0**：改名 NasDock TV，换船锚图标；NAS 地址/账号改为设置里填写，不再写死、不预置连接。
+
+- **v1.1.9**：修复「按 OK 要两次以上才能进目录」。v1.1.2 起为防误触把文件夹改成双击（要求同目录两次 OK 间隔 < 700ms），但和 300ms 的 keycode 去重窗口冲突：连按过快两下都被去重吞掉、按太慢又超 700ms，导致经常要按三次才偶尔进得去。现改回**单击一次 OK 即进目录**，300ms 去重只保留用于吞掉电视 ROM 一次物理 OK 派发的第二个 keycode（DPAD_CENTER+ENTER），不会重复触发 load。播放 / 看图 / 装 APK / 下载 / 设置逻辑不变。
 - **v1.1.6**：根治「拖动进度条后只播几秒又卡」（v1.1.4 / v1.1.5 均未触及真正根因）。先用真实 NAS 排除服务端：seek 形态（非对齐 offset、开区间 `Range: bytes=X-`、连续拖动、并发、30 次重复）全部 206、0.02~0.12s、从不忽略 Range。真因是取数层把「补齐整块」的多次续读、最长 45 秒循环塞进了本机转发层的一次 read，公网偶发静默 stall 时播放器等待写数据被拖到 8~32 秒而判定流损坏停播。两端共用的 `net/RandomAccess.kt` 重构为「前台有界取数 + 后台续读预取」：前台只发一次带 `callTimeout` 硬上限的 Range、读到任意字节立刻返回；补齐残块 / 多次续读 / 退避重试 / 预取下一块全移到 `dav-prefetch` 后台线程，seek 后自动跟随新位置；`LocalHttpServer` 承诺的固定长度仍保证写满。内存仿真验证 seek 乱序读 + 残块续补 + 注入失败下逐字节 MD5 正确、无假 EOF。加诊断日志（logcat 过滤 `TvHttp`）。局域网同样受益。
 - **v1.1.5**：再次修复「用公网播放大视频仍会播几秒就断」（v1.1.4 未根治）。诊断排除网络本身（真实 NAS 公网单流 76MB/s、分块 285/285 全完整），真因是取数层把网络抖动变成了播放器眼里的「流损坏 / 文件结束」。两端共用的 `net/RandomAccess.kt`：`fetchBlock` 改为**有进展就无限续读**、残缺块记住有效长度并从缺口断点续补、只有连续 12 次零进展/单块 45 秒预算才停，绝不因固定重试次数用尽而抛错；手机 `StreamProvider.onRead` 把异常/`0` 全部在内部消化、只有真 EOF 才返回 0；电视 `LocalHttpServer` 承诺的固定长度一定写满，读失败不再提前关连接被播放器判流损坏。已用内存注入 5 种掐断模式读取整个文件，MD5 逐字节一致。局域网同样受益。
 

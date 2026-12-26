@@ -17,8 +17,8 @@ android {
         minSdk = 19
         // 目标版本压到 30：老盒子上少踩分区存储、包可见性这些坑
         targetSdk = 30
-        versionCode = 14
-        versionName = "1.2.1"
+        versionCode = 17
+        versionName = "1.3.2"
         multiDexEnabled = true
     }
 

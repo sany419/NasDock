@@ -506,8 +506,8 @@ fun BrowseScreen(
         }
     }
 
-    /** 在 NAS 的 app/nas 目录里找版本号最大的 APK */
-    /** 递归扫 NAS 的 app/nas（最多 3 层），兼容 sany/v1.7/、sany/远程文件管理/v1.7/、latest/ 等放法 */
+    /** 在检查更新目录里找版本号最大的 APK（目录可配置，默认 NAS 根下的 /NasDock） */
+    /** 递归扫检查更新目录（最多 3 层），兼容 v1.7/、手机端/v1.7/、latest/ 等放法 */
     suspend fun collectApks(
         dir: String,
         folderHint: String?,
@@ -533,14 +533,10 @@ fun BrowseScreen(
         scope.launch {
             busy = "正在检查更新…"
             try {
-                // v1.32：发布目录按平台分层（对齐 NAS 影视项目发布规范）。候选根按优先级：
-                // 新结构 远程文件管理/手机端 → 旧结构 远程文件管理 → 最外层 sany。
-                // 全部扫一遍合并去重后取版本号最大者：新结构覆盖新版，旧路径兼容副本让老机器也能升。
-                val candidates = listOf(
-                    "/app/nas/远程文件管理/手机端", "/sany/远程文件管理/手机端",
-                    "/app/nas/远程文件管理", "/sany/远程文件管理",
-                    "/app/nas", "/sany"
-                )
+                // 检查更新目录可配置（AppPrefs.updateDir，默认 /NasDock）：
+                // 把新版 APK 放进 NAS 的该目录（或其 手机端/ 子目录）即可被扫到。
+                val updateDir = prefs.updateDir()
+                val candidates = listOf("$updateDir/手机端", updateDir)
                 val found = ArrayList<Pair<RemoteEntry, List<Int>>>()
                 val seenPaths = HashSet<String>()
                 var scanned = 0
@@ -554,11 +550,11 @@ fun BrowseScreen(
                     }
                 }
                 if (scanned == 0) {
-                    throw java.io.IOException("找不到 app/nas 目录，请确认 NAS 上已有 /vol1/1000/app/nas")
+                    throw java.io.IOException("找不到检查更新目录 $updateDir，请在 NAS 上建好该目录并放入新版 APK")
                 }
 
                 if (found.isEmpty()) {
-                    toast("app/nas 下还没有可用的手机端 APK")
+                    toast("$updateDir 下还没有可用的手机端 APK")
                     return@launch
                 }
                 val latest = found.maxWithOrNull { a, b -> compareVersion(a.second, b.second) }!!

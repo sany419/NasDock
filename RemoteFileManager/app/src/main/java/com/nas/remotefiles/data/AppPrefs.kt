@@ -59,6 +59,14 @@ class AppPrefs(context: Context) {
 
     fun sortAsc(): Boolean = sp.getBoolean(KEY_SORT_ASC, true)
 
+    // ---- 检查更新目录：NAS 上放新版 APK 的目录（相对连接根），默认通用目录，可改 ----
+    fun updateDir(): String =
+        (sp.getString(KEY_UPDATE_DIR, "/NasDock") ?: "/NasDock").trim().ifEmpty { "/NasDock" }
+
+    fun setUpdateDir(dir: String) {
+        sp.edit().putString(KEY_UPDATE_DIR, dir.trim()).apply()
+    }
+
     // ---- v1.48 跳过片头 / 片尾（秒，0 = 关闭）----
     fun skipIntroSec(): Int = sp.getInt(KEY_SKIP_INTRO, 0)
     fun setSkipIntroSec(sec: Int) { sp.edit().putInt(KEY_SKIP_INTRO, sec).apply() }
@@ -114,5 +122,6 @@ class AppPrefs(context: Context) {
         const val KEY_SORT_ASC = "sort_asc"
         const val KEY_SKIP_INTRO = "skip_intro_sec"
         const val KEY_SKIP_OUTRO = "skip_outro_sec"
+        const val KEY_UPDATE_DIR = "update_dir"
     }
 }

@@ -37,10 +37,11 @@ class PlayerActivity : Activity() {
         private const val EXTRA_NAME = "name"
         private const val EXTRA_PATH = "path"
         private const val EXTRA_SIZE = "size"
-        private const val SEEK_STEP = 10_000
+        /** 遥控器左右键一次快退 / 快进 30 秒（对称）；电视版不需要倍速播放 */
+        private const val SEEK_STEP = 30_000
         /** 播放中信息条停留时长，之后自动隐藏，避免一直盖着画面 */
         private const val HINT_DELAY = 5000L
-        private const val HINT_PLAYING = "OK 暂停 · ◀ ▶ 快退 / 快进 10 秒 · 返回键 退出"
+        private const val HINT_PLAYING = "OK 暂停 · ◀ ▶ 快退 / 快进 30 秒 · 返回键 退出"
         private const val HINT_PAUSED = "已暂停 · OK 继续播放 · 返回键 退出"
 
         fun intent(context: Context, entry: RemoteEntry): Intent =
@@ -66,6 +67,10 @@ class PlayerActivity : Activity() {
     private var playing = false
     private var finished = false
     private var preparedReady = false
+
+    /** seek 后短暂显示的提示（如「快进 30 秒 → 12:34」），过期后恢复常驻提示 */
+    private var seekHint: String? = null
+    private var seekHintUntil = 0L
 
     /** true = 信息条常驻（仅加载中 / 出错这类必须看见的提示），不允许自动隐藏 */
     private var holdOverlay = true
@@ -94,7 +99,9 @@ class PlayerActivity : Activity() {
         val pos = runCatching { video.currentPosition.toLong() }.getOrDefault(0L)
         val total = if (totalMs > 0) Fmt.clock(totalMs) else "--:--"
         timeView.text = "${Fmt.clock(pos)} / $total"
-        stateView.text = if (playing) HINT_PLAYING else HINT_PAUSED
+        val hint = seekHint
+        stateView.text = if (hint != null && System.currentTimeMillis() < seekHintUntil) hint
+        else if (playing) HINT_PLAYING else HINT_PAUSED
     }
 
     /** 显示信息条并重新计时；加载中 / 出错时不自动隐藏 */
@@ -123,7 +130,7 @@ class PlayerActivity : Activity() {
         android.util.Log.w("TvPlayer", "create name=$name path=${intent.getStringExtra(EXTRA_PATH)} size=${intent.getLongExtra(EXTRA_SIZE, 0L)}")
         nameView.text = name
         timeView.text = "--:-- / --:--"
-        stateView.text = "正在连接 ${Prefs.HOST} …"
+        stateView.text = "正在连接 NAS …"
         // 加载阶段保持显示，免得黑屏不知道在等什么；开播后自动收起
         holdOverlay = true
         overlay.visibility = View.VISIBLE
@@ -238,7 +245,16 @@ class PlayerActivity : Activity() {
         if (target < 0) target = 0
         if (totalMs > 0 && target > totalMs - 1000) target = totalMs - 1000
         video.seekTo(target.toInt())
+        val label = if (deltaMs >= 0) "快进 30 秒" else "快退 30 秒"
+        val total = if (totalMs > 0) " / ${Fmt.clock(totalMs)}" else ""
+        seekHint = "$label → ${Fmt.clock(target)}$total"
+        seekHintUntil = System.currentTimeMillis() + 2500L
+        // 立刻刷新信息条，让进度提示马上可见（不等 ticker）；放在 showOverlay 之后，
+        // 避免它内部的 updateInfo 用 seek 前的位置覆盖目标时间
         showOverlay()
+        overlay.visibility = View.VISIBLE
+        timeView.text = "${Fmt.clock(target)} / ${if (totalMs > 0) Fmt.clock(totalMs) else "--:--"}"
+        stateView.text = seekHint
         handler.removeCallbacks(ticker)
         handler.post(ticker)
     }

@@ -88,9 +88,9 @@ object Fmt {
         val m = t.message ?: t.javaClass.simpleName
         return when {
             m.contains("SocketTimeout", true) || m.contains("超时") -> "连接超时，请检查电视和 NAS 是否在同一个局域网"
-            m.contains("ConnectException", true) -> "连不上 ${Prefs.HOST}，检查 NAS 是否开机、协议端口是否开启"
-            m.contains("UnknownHost", true) -> "找不到网络里的 ${Prefs.HOST}"
-            m.contains("401", true) -> "账号或密码不对（admin）"
+            m.contains("ConnectException", true) -> "连不上 NAS，检查 NAS 是否开机、协议端口是否开启"
+            m.contains("UnknownHost", true) -> "找不到网络里的 NAS（检查地址设置）"
+            m.contains("401", true) -> "账号或密码不对"
             else -> m
         }
     }

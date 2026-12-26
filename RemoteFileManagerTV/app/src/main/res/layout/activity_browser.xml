@@ -23,7 +23,7 @@
                 android:id="@+id/title"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="远程文件管理"
+                android:text="NasDock TV"
                 android:textColor="@color/text"
                 android:textSize="26sp"
                 android:textStyle="bold" />
@@ -36,7 +36,7 @@
                 android:layout_weight="1"
                 android:ellipsize="end"
                 android:maxLines="1"
-                android:text="192.168.1.100"
+                android:text="未设置 NAS 地址"
                 android:textColor="@color/text_dim"
                 android:textSize="16sp" />
         </LinearLayout>
@@ -71,7 +71,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="10dp"
             android:maxLines="1"
-            android:text="方向键选择 · OK 打开 · 返回键 上一级 · 菜单键 设置 · 遥控 0 刷新"
+            android:text="方向键选择 · OK 打开 · 返回键 上一级 · 菜单键 设置 · 遥控 1 切换排列 · 遥控 0 刷新"
             android:textColor="@color/text_dim"
             android:textSize="13sp" />
     </LinearLayout>

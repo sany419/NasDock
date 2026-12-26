@@ -10,6 +10,7 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.TextView
 import android.widget.Toast
+import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.nas.remotefiles.model.Connection
@@ -26,8 +27,8 @@ import java.io.File
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * 电视版主界面：固定连 192.168.1.100，只用遥控器。
- * 上下选、OK 进目录 / 播放、返回键回上一级、菜单键改协议端口。
+ * 电视版主界面：连接用户设置的 NAS，只用遥控器。
+ * 上下选、OK 进目录 / 播放、返回键回上一级、菜单键改地址账号协议端口。
  */
 class BrowserActivity : Activity() {
 
@@ -75,8 +76,8 @@ class BrowserActivity : Activity() {
         progressDetail = findViewById(R.id.progress_detail)
 
         adapter = FileAdapter { entry -> onEntryClick(entry) }
-        listView.layoutManager = LinearLayoutManager(this)
         listView.adapter = adapter
+        applyLayoutMode(Prefs.layoutMode(this), restoreFocus = false)
         listView.setHasFixedSize(true)
 
         updateHeader(null)
@@ -87,7 +88,8 @@ class BrowserActivity : Activity() {
 
     private fun load(target: String, fallbackToRoot: Boolean = false) {
         job?.cancel()
-        showStatus("正在连接 ${Prefs.HOST} …")
+        if (Prefs.host(this).isEmpty()) { showStatus("还没设置 NAS 地址\n\n按菜单键 → 设置 NAS 地址 / 账号 / 密码"); updateHeader(null); return }
+        showStatus("正在连接 ${Prefs.host(this)} …")
         job = scope.launch {
             try {
                 val remote = ensureFs()
@@ -123,7 +125,7 @@ class BrowserActivity : Activity() {
 
     private fun updateHeader(target: String?) {
         titleView.text = when {
-            target.isNullOrEmpty() -> "远程文件管理"
+            target.isNullOrEmpty() -> "NasDock TV"
             else -> target.substringAfterLast('/')
         }
         addressView.text = "${Prefs.addressLabel(this)} · ${Prefs.modeLabel(this)}"
@@ -134,7 +136,7 @@ class BrowserActivity : Activity() {
         val fresh = Prefs.connection(this)
         val old = fs
         val same = old != null && conn?.let {
-            it.protocol == fresh.protocol && it.port == fresh.port &&
+            it.protocol == fresh.protocol && it.host == fresh.host && it.user == fresh.user && it.port == fresh.port &&
                 it.share == fresh.share && it.https == fresh.https
         } == true
         if (old != null && same) return old
@@ -261,7 +263,7 @@ class BrowserActivity : Activity() {
         }
         val remote = runCatching { ensureFs() }.getOrNull()
         if (remote == null) {
-            toast("连不上 ${Prefs.HOST}")
+            toast("连不上 ${Prefs.host(this)}")
             return
         }
         val dir = Installer.downloadDir(this)
@@ -404,6 +406,181 @@ class BrowserActivity : Activity() {
         }
     }
 
+    /* ------------------------ 检查更新 ------------------------ */
+
+    private fun currentVersionName(): String = runCatching {
+        @Suppress("DEPRECATION")
+        packageManager.getPackageInfo(packageName, 0).versionName ?: "?"
+    }.getOrDefault("?")
+
+    private fun parseVersion(name: String): List<Int>? {
+        val m = Regex("""v(\d+(?:\.\d+)*)""").find(name.lowercase()) ?: return null
+        return m.groupValues[1].split('.').map { it.toIntOrNull() ?: 0 }
+    }
+
+    private fun compareVersion(a: List<Int>, b: List<Int>): Int {
+        val n = maxOf(a.size, b.size)
+        for (i in 0 until n) {
+            val x = a.getOrElse(i) { 0 }
+            val y = b.getOrElse(i) { 0 }
+            if (x != y) return x.compareTo(y)
+        }
+        return 0
+    }
+
+    /** 递归扫更新目录（最多 3 层），只收电视版包，避免装错手机版 */
+    private suspend fun collectTvApks(
+        remote: RemoteFs,
+        dir: String,
+        folderHint: String?,
+        depth: Int,
+        out: MutableList<Pair<com.nas.remotefiles.model.RemoteEntry, List<Int>>>
+    ) {
+        if (depth > 3 || out.size > 200) return
+        val items = runCatching { remote.list(dir) }.getOrNull() ?: return
+        for (e in items) {
+            if (e.isDir) {
+                collectTvApks(remote, e.path, e.name, depth + 1, out)
+            } else if (e.name.endsWith(".apk", true)) {
+                val n = e.name
+                val isTv = n.contains("NasDock-TV", true) || n.contains("电视版") ||
+                    (n.contains("NasDock", true) && n.contains("-TV", true))
+                if (!isTv) continue
+                val v = parseVersion(n) ?: parseVersion(folderHint.orEmpty()) ?: continue
+                out += e to v
+            }
+        }
+    }
+
+    private fun checkUpdate() {
+        if (Prefs.host(this).isEmpty()) {
+            showRetryInfo(
+                "还没设置 NAS 连接",
+                "检查更新要通过当前连接去 NAS 上找新版安装包。\n\n" +
+                    "请先按菜单键 → 设置 NAS 地址 / 账号 / 密码，连上之后再检查更新。"
+            )
+            return
+        }
+        if (downloadJob?.isActive == true) {
+            toast("还有文件正在下载，稍等一下再检查更新")
+            return
+        }
+        val updateDir = Prefs.updateDir(this)
+        val waiting = AlertDialog.Builder(this)
+            .setTitle("检查更新")
+            .setMessage("正在 $updateDir 里找新版 NasDock TV …")
+            .setCancelable(false)
+            .create()
+        waiting.show()
+        scope.launch {
+            try {
+                val remote = ensureFs()
+                // 与手机版一致：更新目录可配置，默认 /NasDock；也兼容 电视版/ 子目录放法
+                val candidates = listOf("$updateDir/电视版", updateDir)
+                val found = ArrayList<Pair<com.nas.remotefiles.model.RemoteEntry, List<Int>>>()
+                val seenPaths = HashSet<String>()
+                var scanned = 0
+                withContext(Dispatchers.IO) {
+                    for (root in candidates) {
+                        if (runCatching { remote.list(root) }.isFailure) continue
+                        scanned++
+                        val acc = ArrayList<Pair<com.nas.remotefiles.model.RemoteEntry, List<Int>>>()
+                        collectTvApks(remote, root, null, 1, acc)
+                        for (item in acc) {
+                            if (seenPaths.add(item.first.path)) found += item
+                        }
+                    }
+                }
+                waiting.dismiss()
+                if (scanned == 0) {
+                    showRetryInfo(
+                        "找不到更新目录",
+                        "在当前连接下打不开「$updateDir」。\n\n" +
+                            "请在 NAS 上建好该目录并放入新版 NasDock-TV-vX.Y.Z.apk；" +
+                            "如果你的更新包放在别处，按菜单键 → 更新目录 改成实际路径。"
+                    )
+                    return@launch
+                }
+                if (found.isEmpty()) {
+                    showRetryInfo(
+                        "还没有可用的更新包",
+                        "「$updateDir」下还没有电视版安装包。\n\n" +
+                            "把新版 NasDock-TV-vX.Y.Z.apk 放进该目录，再检查更新即可。"
+                    )
+                    return@launch
+                }
+                val latest = found.maxWithOrNull { a, b -> compareVersion(a.second, b.second) }!!
+                val current = currentVersionName()
+                val local = parseVersion("v$current") ?: listOf(0)
+                val latestName = latest.second.joinToString(".")
+                if (compareVersion(latest.second, local) <= 0) {
+                    showRetryInfo(
+                        "已是最新版本",
+                        "当前版本 v$current，更新目录里最新的是 v$latestName。\n\n不用更新。"
+                    )
+                    return@launch
+                }
+                val entry = latest.first
+                val size = Fmt.size(entry.size)
+                val dialog = AlertDialog.Builder(this@BrowserActivity)
+                    .setTitle("发现新版本 v$latestName")
+                    .setMessage(
+                        "当前版本 v$current\n${entry.name}" +
+                            (if (size.isNotEmpty()) "\n$size" else "") +
+                            "\n\n下载到电视上并打开系统安装器？"
+                    )
+                    .setPositiveButton("下载并安装") { _, _ ->
+                        startDownload(entry, installAfter = true)
+                    }
+                    .setNegativeButton("以后再说", null)
+                    .create()
+                dialog.setOnShowListener {
+                    runCatching { dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.requestFocus() }
+                }
+                dialog.setOnDismissListener {
+                    listView.post { focusIndex(adapter.currentFocusPosition()) }
+                }
+                dialog.show()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                waiting.dismiss()
+                throw e
+            } catch (e: Throwable) {
+                waiting.dismiss()
+                showRetryInfo("检查更新失败", Fmt.friendlyError(e))
+            }
+        }
+    }
+
+    private fun askUpdateDir() {
+        val input = EditText(this)
+        input.hint = "NAS 上放新版 APK 的目录，如 /NasDock"
+        input.setText(Prefs.updateDir(this))
+        input.setSelection(input.text.length)
+        val wrap = FrameLayout(this)
+        val pad = (24 * resources.displayMetrics.density).toInt()
+        wrap.setPadding(pad, pad / 2, pad, 0)
+        wrap.addView(
+            input,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT
+            )
+        )
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("更新目录")
+            .setView(wrap)
+            .setPositiveButton("保存") { _, _ ->
+                Prefs.setUpdateDir(this, input.text.toString())
+                toast("更新目录：${Prefs.updateDir(this)}")
+            }
+            .setNegativeButton("取消", null)
+            .create()
+        dialog.setOnDismissListener {
+            listView.post { focusIndex(adapter.currentFocusPosition()) }
+        }
+        dialog.show()
+    }
+
     override fun onBackPressed() {
         if (path.isNotEmpty()) {
             indexByPath[path] = adapter.currentFocusPosition()
@@ -428,6 +605,12 @@ class BrowserActivity : Activity() {
                 load(path)
                 return true
             }
+
+            // 数字 1 循环切换排列：大图标网格 → 小图标网格 → 列表
+            KeyEvent.KEYCODE_1 -> {
+                cycleLayoutMode()
+                return true
+            }
         }
         return super.onKeyDown(keyCode, event)
     }
@@ -438,23 +621,33 @@ class BrowserActivity : Activity() {
         val m1 = if (mode == Prefs.MODE_WEBDAV_HTTPS) "✓ " else ""
         val m2 = if (mode == Prefs.MODE_SMB) "✓ " else ""
         val items = arrayOf(
-            "${m0}WebDAV  ${Prefs.HOST}:${Prefs.port(this, Prefs.MODE_WEBDAV)}",
-            "${m1}WebDAV 加密  ${Prefs.HOST}:${Prefs.port(this, Prefs.MODE_WEBDAV_HTTPS)}",
-            "${m2}SMB  ${Prefs.HOST}:${Prefs.port(this, Prefs.MODE_SMB)}",
+            "${m0}WebDAV  ${Prefs.host(this)}:${Prefs.port(this, Prefs.MODE_WEBDAV)}",
+            "${m1}WebDAV 加密  ${Prefs.host(this)}:${Prefs.port(this, Prefs.MODE_WEBDAV_HTTPS)}",
+            "${m2}SMB  ${Prefs.host(this)}:${Prefs.port(this, Prefs.MODE_SMB)}",
+            "设置 NAS 地址…",
+            "设置 NAS 账号…",
             "设置 NAS 密码…",
             "修改当前协议的端口…",
+            "排列方式：${Prefs.layoutLabel(Prefs.layoutMode(this))}（点击切换）",
+            "检查更新（当前 v${currentVersionName()}）",
+            "更新目录：${Prefs.updateDir(this)}（点击修改）",
             "回到根目录"
         )
         val dialog = AlertDialog.Builder(this)
-            .setTitle("设置 · 固定访问 ${Prefs.HOST}")
+            .setTitle("设置 · ${Prefs.addressLabel(this)}")
             .setItems(items) { _, which ->
                 when (which) {
                     0 -> switchMode(Prefs.MODE_WEBDAV)
                     1 -> switchMode(Prefs.MODE_WEBDAV_HTTPS)
                     2 -> switchMode(Prefs.MODE_SMB)
-                    3 -> askPassword()
-                    4 -> askPort()
-                    5 -> {
+                    3 -> askHost()
+                    4 -> askUser()
+                    5 -> askPassword()
+                    6 -> askPort()
+                    7 -> cycleLayoutMode()
+                    8 -> checkUpdate()
+                    9 -> askUpdateDir()
+                    10 -> {
                         indexByPath.clear()
                         pendingFocusPath = null
                         load("")
@@ -469,6 +662,31 @@ class BrowserActivity : Activity() {
         dialog.show()
     }
 
+    /** 应用排列方式：换 LayoutManager + 适配器布局，焦点回到原来那一项 */
+    private fun applyLayoutMode(mode: String, restoreFocus: Boolean = true) {
+        val keep = adapter.currentFocusPosition()
+        adapter.setLayoutMode(mode)
+        listView.layoutManager = when (mode) {
+            Prefs.LAYOUT_GRID_SMALL -> GridLayoutManager(this, 6)
+            Prefs.LAYOUT_LIST -> LinearLayoutManager(this)
+            else -> GridLayoutManager(this, 4)
+        }
+        if (restoreFocus && adapter.itemCount > 0) {
+            listView.post { focusIndex(keep.coerceIn(0, adapter.itemCount - 1)) }
+        }
+    }
+
+    private fun cycleLayoutMode() {
+        val next = when (Prefs.layoutMode(this)) {
+            Prefs.LAYOUT_GRID_LARGE -> Prefs.LAYOUT_GRID_SMALL
+            Prefs.LAYOUT_GRID_SMALL -> Prefs.LAYOUT_LIST
+            else -> Prefs.LAYOUT_GRID_LARGE
+        }
+        Prefs.setLayoutMode(this, next)
+        applyLayoutMode(next)
+        toast("排列方式：${Prefs.layoutLabel(next)}")
+    }
+
     private fun switchMode(mode: String) {
         if (Prefs.mode(this) == mode) {
             load("")
@@ -480,14 +698,50 @@ class BrowserActivity : Activity() {
         conn = null
         indexByPath.clear()
         pendingFocusPath = null
-        toast("已切换为 ${Prefs.modeLabel(this)} ${Prefs.HOST}:${Prefs.port(this, mode)}")
+        toast("已切换为 ${Prefs.modeLabel(this)} ${Prefs.host(this)}:${Prefs.port(this, mode)}")
         load("")
     }
+
+
+    private fun askText(title: String, hint: String, current: String, save: (String) -> Unit) {
+        val input = EditText(this)
+        input.hint = hint
+        input.setText(current)
+        input.setSelection(input.text.length)
+        val wrap = FrameLayout(this)
+        val pad = (24 * resources.displayMetrics.density).toInt()
+        wrap.setPadding(pad, pad / 2, pad, 0)
+        wrap.addView(input, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT))
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(title)
+            .setView(wrap)
+            .setPositiveButton("保存") { _, _ ->
+                save(input.text.toString())
+                runCatching { fs?.close() }
+                fs = null
+                conn = null
+                indexByPath.clear()
+                load("")
+            }
+            .setNegativeButton("取消", null)
+            .create()
+        dialog.setOnDismissListener { listView.post { focusIndex(adapter.currentFocusPosition()) } }
+        dialog.show()
+    }
+
+    private fun askHost() = askText(
+        "NAS 地址", "局域网 IP 或域名，如 192.168.1.100", Prefs.host(this)
+    ) { Prefs.setHost(this, it) }
+
+    private fun askUser() = askText(
+        "NAS 账号", "登录 NAS 的用户名", Prefs.user(this)
+    ) { Prefs.setUser(this, it) }
 
     private fun askPassword() {
         val input = EditText(this)
         input.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-        input.hint = "NAS 账号 admin 的密码（加密保存在本机）"
+        input.hint = "NAS 账号的密码（加密保存在本机）"
         if (Prefs.password(this).isNotEmpty()) {
             input.hint = "已保存密码，输入新密码可覆盖"
         }
@@ -571,7 +825,7 @@ class BrowserActivity : Activity() {
         progressTitle.text = "正在下载：$name"
         progressBar.isIndeterminate = false
         progressBar.progress = 0
-        progressDetail.text = "从 ${Prefs.HOST} 接收…"
+        progressDetail.text = "从 ${Prefs.host(this)} 接收…"
         progressPanel.visibility = View.VISIBLE
         listView.isEnabled = false
     }

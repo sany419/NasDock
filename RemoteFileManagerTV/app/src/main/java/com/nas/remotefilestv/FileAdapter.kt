@@ -8,14 +8,27 @@ import android.widget.TextView
 import androidx.recyclerview.widget.RecyclerView
 import com.nas.remotefiles.model.RemoteEntry
 
-/** 一屏一行的文件列表，遥控器上下键天然就能走焦点 */
+/**
+ * 文件列表 / 网格，三种排列可切换：
+ * 大图标网格（4 列）、小图标网格（6 列）、列表（一行一个，带大小时间）。
+ * 焦点高亮走 item_bg selector，网格聚焦时轻微放大，电视上更醒目。
+ */
 class FileAdapter(private val onClick: (RemoteEntry) -> Unit) :
     RecyclerView.Adapter<FileAdapter.VH>() {
 
     private val items = ArrayList<RemoteEntry>()
 
-    /** 当前焦点在哪一行，返回上一级时用来恢复位置 */
+    /** 当前焦点在哪一项，切换排列 / 返回上一级时用来恢复位置 */
     private var focusedPosition = 0
+
+    var layoutMode: String = Prefs.LAYOUT_GRID_LARGE
+        private set
+
+    fun setLayoutMode(mode: String) {
+        if (layoutMode == mode) return
+        layoutMode = mode
+        notifyDataSetChanged()
+    }
 
     fun submit(list: List<RemoteEntry>) {
         items.clear()
@@ -32,18 +45,31 @@ class FileAdapter(private val onClick: (RemoteEntry) -> Unit) :
 
     override fun getItemCount(): Int = items.size
 
+    override fun getItemViewType(position: Int): Int = when (layoutMode) {
+        Prefs.LAYOUT_GRID_SMALL -> 1
+        Prefs.LAYOUT_LIST -> 2
+        else -> 0
+    }
+
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
-        val view = LayoutInflater.from(parent.context)
-            .inflate(R.layout.item_entry, parent, false)
+        val layout = when (viewType) {
+            1 -> R.layout.item_grid_small
+            2 -> R.layout.item_entry
+            else -> R.layout.item_grid_large
+        }
+        val view = LayoutInflater.from(parent.context).inflate(layout, parent, false)
         val holder = VH(view)
         view.setOnClickListener {
             val pos = holder.adapterPosition
             if (pos != RecyclerView.NO_POSITION) onClick(items[pos])
         }
-        view.setOnFocusChangeListener { _, hasFocus ->
+        view.setOnFocusChangeListener { v, hasFocus ->
             if (hasFocus && holder.adapterPosition != RecyclerView.NO_POSITION) {
                 focusedPosition = holder.adapterPosition
             }
+            val scale = if (hasFocus && viewType != 2) 1.05f else 1f
+            v.animate().scaleX(scale).scaleY(scale).setDuration(120).start()
+            v.elevation = if (hasFocus) 8f else 0f
         }
         return holder
     }
@@ -62,19 +88,22 @@ class FileAdapter(private val onClick: (RemoteEntry) -> Unit) :
             }
         )
         val when_ = Fmt.date(e.modified)
-        holder.meta.text = when {
+        val sizeText = if (e.isDir) "" else Fmt.size(e.size)
+        holder.meta?.text = when {
             e.isDir && when_.isNotEmpty() -> "文件夹 · $when_"
             e.isDir -> "文件夹"
+            when_.isNotEmpty() && sizeText.isNotEmpty() && holder.size == null ->
+                "$sizeText · $when_"
             when_.isNotEmpty() -> "$when_ 修改"
-            else -> ""
+            else -> sizeText
         }
-        holder.size.text = if (e.isDir) "" else Fmt.size(e.size)
+        holder.size?.text = sizeText
     }
 
     class VH(view: View) : RecyclerView.ViewHolder(view) {
         val icon: ImageView = view.findViewById(R.id.icon)
         val name: TextView = view.findViewById(R.id.name)
-        val meta: TextView = view.findViewById(R.id.meta)
-        val size: TextView = view.findViewById(R.id.size)
+        val meta: TextView? = view.findViewById(R.id.meta)
+        val size: TextView? = view.findViewById(R.id.size)
     }
 }

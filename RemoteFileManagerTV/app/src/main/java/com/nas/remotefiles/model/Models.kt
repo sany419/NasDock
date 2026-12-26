@@ -45,27 +45,8 @@ data class Connection(
             Protocol.WEBDAV -> if (https) 5006 else 5005
         }
 
-        /** 首次启动预置的两条连接：局域网 + Tailscale（共享名留空会列出全部共享） */
-        fun seeds(): List<Connection> = listOf(
-            Connection(
-                name = "NAS · 局域网",
-                protocol = Protocol.SMB,
-                host = "192.168.1.100",
-                port = 445,
-                share = "",
-                user = "admin",
-                password = "" // 首次使用时在 App 里填写，不再硬编码
-            ),
-            Connection(
-                name = "NAS · Tailscale",
-                protocol = Protocol.SMB,
-                host = "100.100.100.100",
-                port = 445,
-                share = "",
-                user = "admin",
-                password = "" // 首次使用时在 App 里填写，不再硬编码
-            )
-        )
+        /** 不预置任何连接，全部由用户自行添加 */
+        fun seeds(): List<Connection> = emptyList()
     }
 }
 
