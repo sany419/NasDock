@@ -198,6 +198,9 @@ fun BrowseScreen(
     var categoryScanning by remember { mutableStateOf(false) }
     var categoryScannedDirs by remember { mutableStateOf(0) }
     var categoryJob by remember { mutableStateOf<Job?>(null) }
+    // v1.51 分类缓存：上次完整扫描的时间（0=无缓存），状态条据此显示「缓存/已更新」
+    var categoryCacheAt by remember { mutableStateOf(0L) }
+    val categoryCache = remember(context) { com.nas.remotefiles.data.CategoryCache(context) }
 
     // 双击打开文件夹：记录上一次点击的文件夹路径与时间，用于判定双击
     var dirClickPath by remember { mutableStateOf<String?>(null) }
@@ -216,8 +219,13 @@ fun BrowseScreen(
     fun isPlayable(e: RemoteEntry): Boolean = !e.isDir && isPlayableName(e.name)
 
 
-    /** v1.47 快捷分类：从根目录递归收集某类型文件（限深度/目录数/结果数，可取消） */
-    fun openCategory(label: String) {
+    /**
+     * v1.47 快捷分类：从根目录递归收集某类型文件（限深度/目录数/结果数，可取消）。
+     * v1.51 加缓存记忆：先秒显上次完整扫描结果，后台重扫对比，
+     * 有增删变化才更新列表并提示；无变化只更新扫描时间。
+     * forceRefresh=true 为状态条手动刷新（仍保留当前列表边看边刷）。
+     */
+    fun openCategory(label: String, forceRefresh: Boolean = false) {
         val exts = when (label) {
             "视频" -> setOf("mp4","mkv","avi","mov","wmv","flv","ts","m4v","webm","mpg","mpeg","rmvb","3gp")
             "照片" -> setOf("jpg","jpeg","png","gif","webp","bmp","heic","heif","svg","tiff")
@@ -225,12 +233,23 @@ fun BrowseScreen(
             else -> setOf("pdf","txt","md","doc","docx","xls","xlsx","ppt","pptx","epub","mobi","azw3","rtf","csv")
         }
         categoryJob?.cancel()
+        // 先显缓存（手动刷新且已在看同一类别时保留当前列表，不闪空）
+        val cached = if (forceRefresh && categoryLabel == label) null
+            else categoryCache.load(conn, label)
+        val shownBefore: List<RemoteEntry> = when {
+            cached != null -> cached.entries
+            forceRefresh && categoryLabel == label -> categoryEntries
+            else -> emptyList()
+        }
         categoryLabel = label
-        categoryEntries = emptyList()
+        categoryEntries = shownBefore
+        categoryCacheAt = cached?.scannedAt ?: if (forceRefresh) categoryCacheAt else 0L
         categoryScannedDirs = 0
         categoryScanning = true
+        val hadCache = shownBefore.isNotEmpty() || cached != null
         categoryJob = scope.launch {
             val found = ArrayList<RemoteEntry>()
+            var completed = false
             try {
                 withContext(Dispatchers.IO) {
                     // BFS：先扫浅层，常见媒体目录更快出结果
@@ -253,20 +272,42 @@ fun BrowseScreen(
                                 if (found.size >= 800) break
                             }
                         }
-                        // 边扫边展示，用户不用等全部扫完
-                        if (found.isNotEmpty()) {
+                        // 无缓存时边扫边展示，用户不用等全部扫完；
+                        // 有缓存时保留缓存列表，等扫完对比有变化再整体更新，避免列表跳动。
+                        if (!hadCache && found.isNotEmpty()) {
                             val snapshot = ArrayList(found)
                             withContext(Dispatchers.Main) {
                                 if (categoryLabel == label) categoryEntries = snapshot
                             }
                         }
                     }
+                    completed = isActive
                     withContext(Dispatchers.Main) { categoryScannedDirs = dirs }
                 }
             } finally {
                 if (categoryLabel == label) {
-                    categoryEntries = found
                     categoryScanning = false
+                    if (completed) {
+                        val now = System.currentTimeMillis()
+                        // 对比新旧（路径+大小+修改时间），算增删
+                        fun key(e: RemoteEntry) = "${e.path}|${e.size}|${e.modified}"
+                        val oldKeys = shownBefore.map { key(it) }.toSet()
+                        val newKeys = found.map { key(it) }.toSet()
+                        val added = (newKeys - oldKeys).size
+                        val removed = (oldKeys - newKeys).size
+                        categoryEntries = found
+                        categoryCacheAt = now
+                        scope.launch(Dispatchers.IO) {
+                            categoryCache.save(conn, label, found, now)
+                        }
+                        if (hadCache && (added > 0 || removed > 0)) {
+                            toast("全部$label 已更新：新增 $added 个，移除 $removed 个")
+                        }
+                    } else if (!hadCache) {
+                        // 取消且无缓存：保留已扫到的部分结果
+                        categoryEntries = found
+                    }
+                    // 取消且有缓存：继续显示缓存，不动列表
                 }
             }
         }
@@ -278,7 +319,11 @@ fun BrowseScreen(
         categoryLabel = null
         categoryEntries = emptyList()
         categoryScanning = false
+        categoryCacheAt = 0L
     }
+
+    // v1.51 切换连接时退出分类视图，缓存按连接指纹隔离不会串
+    LaunchedEffect(conn.id) { closeCategory() }
 
     LaunchedEffect(conn, path, reloadKey) {
         loading = true
@@ -785,15 +830,34 @@ fun BrowseScreen(
                             color = MaterialTheme.colorScheme.onPrimaryContainer
                         )
                         Text(
-                            if (categoryScanning) "正在扫描 NAS… 已扫 $categoryScannedDirs 个文件夹"
-                            else "扫描完成",
+                            when {
+                                categoryScanning && categoryCacheAt > 0L ->
+                                    "已显示缓存（${formatTime(categoryCacheAt)}）· 后台刷新中…"
+                                categoryScanning ->
+                                    "正在扫描 NAS… 已扫 $categoryScannedDirs 个文件夹"
+                                categoryCacheAt > 0L ->
+                                    "已是最新 · 扫描于 ${formatTime(categoryCacheAt)}"
+                                else -> "扫描完成"
+                            },
                             fontSize = 11.5.sp,
                             color = MaterialTheme.colorScheme.onPrimaryContainer
                         )
                     }
                     if (categoryScanning) {
                         CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                        Spacer(Modifier.width(6.dp))
+                        Spacer(Modifier.width(2.dp))
+                    } else {
+                        // v1.51 手动刷新：保留当前列表，后台重扫对比
+                        IconButton(
+                            onClick = { openCategory(label, forceRefresh = true) },
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            Icon(
+                                Icons.Filled.Refresh, contentDescription = "刷新分类",
+                                modifier = Modifier.size(18.dp),
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                        }
                     }
                     TextButton(onClick = { closeCategory() }) {
                         Text(if (categoryScanning) "取消" else "退出", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
